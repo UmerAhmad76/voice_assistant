@@ -17,8 +17,9 @@ __pycache__/
 htmlcov/
 
 # Local Audio Storage & Uploads
-storage/
-backend/storage/
+/storage/
+/backend/storage/
+/backend/data/
 *.wav
 *.mp3
 *.webm
