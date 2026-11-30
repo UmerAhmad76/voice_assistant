@@ -1,0 +1,38 @@
+# Environment & Secrets (NEVER commit .env)
+.env
+.env.*
+!.env.example
+
+# Python & Virtual Environment
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local Audio Storage & Uploads
+storage/
+backend/storage/
+*.wav
+*.mp3
+*.webm
+*.ogg
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# IDEs & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
