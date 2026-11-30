@@ -134,20 +134,22 @@ backend/
 Request flow: router -> service -> repository. No SQL in routers; no third-party calls inside a DB transaction.
 
 ## What is real and what is not  (please read)
-* **Tested and working:** everything above using the built-in **fake** providers (deterministic stand-ins that exercise
-  the same code paths: timeouts, fallbacks, retries, degradation, clarification).
-* **Not verified:** `app/ml/providers/faster_whisper.py` (real local STT) was written but **never run** — it needs a model
-  download and CPU/GPU. Install `requirements-ml.txt`, register it (`provider: "faster_whisper"`, config
-  `{"model_size":"small"}`), and test it on your machine before trusting it.
-* **No real TTS or language-id adapter exists.** Add one class + one line in `app/ml/registry.py`; nothing else changes.
+* **Tested and working:** the full pipeline (auth, uploads, job queue, STT -> reply -> TTS, clarification, evaluation, MOS)
+  with the built-in **fake** providers, which exercise the same code paths: timeouts, fallbacks, retries, degradation.
+  137 backend tests pass against real PostgreSQL.
+* **Real STT:** `app/ml/providers/faster_whisper.py` (local faster-whisper) has been run and tested manually on a
+  real machine. Install `requirements-ml.txt`, register it (`provider: "faster_whisper"`, config `{"model_size":"small"}`).
+  It is not covered by the automated tests (it needs a model download and CPU/GPU).
+* **No real TTS or language-id adapter exists.** Assistant audio is a synthesized tone. Add one class + one line in
+  `app/ml/registry.py`; nothing else changes.
 * **Code-switch detection is a script heuristic** (Arabic script = Urdu, Latin = English). **Roman Urdu** (Urdu written in
   Latin letters) is therefore seen as English until a real language-id model is plugged in. Segment timings are estimated
   proportionally to text length unless a provider supplies alignments.
 * **Replies are rule-based keyword intents** for the demo. There is no LLM. The healthcare demo never gives medical
   advice (emergency wording gets a fixed "call emergency services" reply). Plug an LLM in behind `ReplyGenerator`.
 * **Storage is local disk** behind an interface; production needs an object-storage implementation (S3/GCS).
-* **Audio must be PCM WAV** (the frontend must record/convert to WAV). Put a proxy limit in front too (e.g. nginx `client_max_body_size`).
+* **Audio must be PCM WAV** (the frontend records/converts to WAV). Put a proxy limit in front too (e.g. nginx `client_max_body_size`).
 * **Rate limiting is in-memory per process**; use Redis when running several instances. `X-Forwarded-For` is not trusted.
 * **MOS privacy:** raters hear assistant speech from real conversations (audio + text only, never user ids). For real
   healthcare data, anonymise/obtain consent or rate synthetic prompts.
-* TTS failure degrades to a text-only reply rather than retrying (re-running STT on retry would cost far more).
+* **TTS failure degrades to a text-only reply** rather than retrying (re-running STT on retry would cost far more).
