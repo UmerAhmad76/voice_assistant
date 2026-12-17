@@ -61,9 +61,40 @@ def seed_demo_models(db: Session) -> dict[str, UUID]:
     for kind, name in (("stt", "fake-stt"), ("tts", "fake-tts"), ("language_id", "fake-langid")):
         m = repo.get_by_identity(db, kind, name, "1") or repo.add(db, kind=kind, name=name, version="1",
                                                                   provider="fake", config={})
+        m.status = "active"
         ids[kind] = m.id
     for lang in ("ur", "en"):
         repo.upsert_route(db, language_code=lang, kind="stt", priority=0, model_id=ids["stt"])
         repo.upsert_route(db, language_code=lang, kind="tts", priority=0, model_id=ids["tts"])
+    db.commit()
+    return ids
+
+
+def seed_real_models(db: Session, *, model_size: str = "small", device: str = "cpu", compute_type: str = "int8"):
+    """Explicit operator opt-in. Do not silently mix canned and actual recognition."""
+    from sqlalchemy import delete, select, update
+    from app.db.models import LanguageModelRoute
+    config = {"model_size": model_size, "device": device, "compute_type": compute_type}
+    ids = {}
+    for kind, name, provider, cfg in (
+        ("stt", "whisper-local", "faster_whisper", config),
+        ("tts", "espeak-local", "espeak_ng", {}),
+    ):
+        model = repo.get_by_identity(db, kind, name, "1")
+        if model is None:
+            model = repo.add(db, kind=kind, name=name, version="1", provider=provider, config=cfg)
+        else:
+            model.config = cfg
+            model.status = "active"
+        ids[kind] = model.id
+    # Use Whisper auto language detection when no hint is supplied. A fake LID
+    # would incorrectly pin Urdu for every clip.
+    db.execute(update(AIModel).where(AIModel.kind == "language_id", AIModel.provider == "fake").values(status="deprecated"))
+    # Remove fake fallback routes so a real STT failure never becomes a canned transcript.
+    db.execute(delete(LanguageModelRoute).where(LanguageModelRoute.model_id.in_(
+        select(AIModel.id).where(AIModel.provider == "fake"))))
+    for lang in ("ur", "en"):
+        for kind in ("stt", "tts"):
+            repo.upsert_route(db, language_code=lang, kind=kind, priority=0, model_id=ids[kind])
     db.commit()
     return ids

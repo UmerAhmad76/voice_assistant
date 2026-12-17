@@ -35,10 +35,11 @@ def list_conversations(
     cursor: Annotated[str | None, Query(max_length=512)] = None,
     conversation_status: Annotated[ConversationStatus | None, Query(alias="status")] = None,
     domain: Domain | None = None,
+    mine: bool = False,
 ) -> ConversationPage:
     rows, next_cursor = service.list_conversations(
         db, user=user, status=conversation_status.value if conversation_status else None,
-        domain=domain.value if domain else None, cursor=cursor, limit=limit)
+        domain=domain.value if domain else None, cursor=cursor, limit=limit, mine=mine)
     return ConversationPage(items=[ConversationOut.model_validate(r) for r in rows], next_cursor=next_cursor)
 
 

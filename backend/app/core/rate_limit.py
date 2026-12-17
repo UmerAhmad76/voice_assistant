@@ -13,10 +13,14 @@ class SlidingWindowLimiter:
         self.limit, self.window = limit, window_seconds
         self._hits: dict[str, deque[float]] = defaultdict(deque)
         self._lock = threading.Lock()
+        self._last_sweep = 0.0
 
     def check(self, key: str) -> None:
         now = time.monotonic()
         with self._lock:
+            if now - self._last_sweep >= self.window:
+                self._hits = defaultdict(deque, {k: h for k, h in self._hits.items() if h and now - h[-1] < self.window})
+                self._last_sweep = now
             hits = self._hits[key]
             while hits and now - hits[0] >= self.window:
                 hits.popleft()
@@ -25,5 +29,3 @@ class SlidingWindowLimiter:
                 raise RateLimitedError("Too many requests, try again later",
                                        headers={"Retry-After": str(retry_after)})
             hits.append(now)
-            if not hits:
-                self._hits.pop(key, None)

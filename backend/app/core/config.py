@@ -2,7 +2,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -76,6 +76,20 @@ class Settings(DatabaseSettings):
         if "*" in v:
             raise ValueError("CORS_ORIGINS must be an explicit allowlist, not '*' (credentials are used)")
         return v
+
+    @model_validator(mode="after")
+    def _validate_configuration(self):
+        if self.app_env == "production":
+            if self.jwt_secret.lower().startswith(("change_me", "test-secret")):
+                raise ValueError("Replace the default JWT secret before production use")
+            if self.cookie_secure is False:
+                raise ValueError("Production requires secure refresh cookies")
+        if self.cookie_samesite == "none" and not self.refresh_cookie_secure:
+            raise ValueError("SameSite=None requires HTTPS secure cookies")
+        if (self.provider_timeout_s <= 0 or self.job_lease_seconds < 1
+                or self.job_max_attempts < 1 or self.worker_poll_interval_s <= 0):
+            raise ValueError("Worker timing and attempt settings must be positive")
+        return self
 
     @property
     def refresh_cookie_secure(self) -> bool:

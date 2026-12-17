@@ -62,6 +62,7 @@ class TurnOut(BaseModel):
     text: str
     language_code: str
     is_code_switched: bool
+    has_audio: bool
     created_at: datetime
 
 

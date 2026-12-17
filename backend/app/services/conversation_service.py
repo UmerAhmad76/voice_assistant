@@ -115,9 +115,9 @@ def get_conversation(db: Session, *, user: User, conversation_id: UUID) -> Conve
 
 
 def list_conversations(db: Session, *, user: User, status: str | None, domain: str | None,
-                       cursor: str | None, limit: int) -> tuple[list[Conversation], str | None]:
+                       cursor: str | None, limit: int, mine: bool = False) -> tuple[list[Conversation], str | None]:
     parsed: Cursor | None = decode_cursor(cursor) if cursor else None
-    rows = repo.list_page(db, owner_id=_read_scope(user), status=status, domain=domain, cursor=parsed, limit=limit)
+    rows = repo.list_page(db, owner_id=user.id if mine else _read_scope(user), status=status, domain=domain, cursor=parsed, limit=limit)
     page, has_more = rows[:limit], len(rows) > limit
     if user.role in STAFF_ROLES:
         logger.info("conversation.staff_access", extra={"fields": {"actor_id": str(user.id), "actor_role": user.role,
@@ -142,4 +142,7 @@ def get_turn_audio(db: Session, *, user: User, conversation_id: UUID, turn_id: U
     asset = audio_repo.get(db, turn.audio_asset_id) if turn and turn.audio_asset_id else None
     if asset is None:
         raise NotFoundError("Audio not found")
-    return storage.get(key_from_uri(asset.storage_uri))
+    try:
+        return storage.get(key_from_uri(asset.storage_uri))
+    except FileNotFoundError as exc:
+        raise NotFoundError("Audio not found") from exc

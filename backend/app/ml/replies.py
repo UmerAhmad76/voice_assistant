@@ -1,6 +1,6 @@
-"""Deterministic keyword-intent replier for the healthcare / customer-support demo. It is intentionally simple
+"""Deterministic keyword-intent replier for the healthcare / customer-support assistant. It is intentionally simple
 and fully testable; the ReplyGenerator interface lets you plug an LLM in later without touching the pipeline.
-SAFETY: the healthcare demo never gives medical advice; emergency wording gets a fixed 'call emergency services' reply."""
+SAFETY: the healthcare assistant never gives medical advice; emergency wording gets a fixed 'call emergency services' reply."""
 import unicodedata
 
 from app.db.enums import Domain
@@ -26,23 +26,23 @@ _REPLIES = {
         "en": "If this is a medical emergency, please call your local emergency number right now. I cannot give medical advice.",
         "ur": "اگر یہ طبی ایمرجنسی ہے تو براہ کرم فوراً اپنے علاقے کا ایمرجنسی نمبر ملائیں۔ میں طبی مشورہ نہیں دے سکتا۔"},
     "book_appointment": {
-        "en": "Sure, I can help you book an appointment. Which day and time suit you?",
-        "ur": "جی ضرور، میں آپ کی اپوائنٹمنٹ بک کرنے میں مدد کر سکتا ہوں۔ آپ کو کون سا دن اور وقت مناسب ہے؟"},
+        "en": "Sure, I can help you prepare an appointment request. Please contact your clinic to confirm the date and time.",
+        "ur": "جی ضرور، میں آپ کی اپوائنٹمنٹ کی درخواست میں مدد کر سکتا ہوں۔ تاریخ اور وقت کی تصدیق کے لیے کلینک سے رابطہ کریں۔"},
     "cancel_appointment": {
-        "en": "I can cancel your appointment. Could you tell me the date it is booked for?",
-        "ur": "میں آپ کی اپوائنٹمنٹ منسوخ کر سکتا ہوں۔ براہ کرم بتائیں کہ وہ کس تاریخ کی ہے؟"},
+        "en": "To cancel an appointment, contact your clinic directly with your appointment details. I cannot cancel it here.",
+        "ur": "اپوائنٹمنٹ منسوخ کرنے کے لیے اپنی تفصیلات کے ساتھ کلینک سے رابطہ کریں۔ میں یہاں اسے منسوخ نہیں کر سکتا۔"},
     "opening_hours": {
-        "en": "We are open from nine in the morning to five in the evening, Monday to Saturday.",
-        "ur": "ہم پیر سے ہفتے تک صبح نو بجے سے شام پانچ بجے تک کھلے ہیں۔"},
+        "en": "I do not have verified clinic hours. Please check with your clinic.",
+        "ur": "میرے پاس کلینک کے تصدیق شدہ اوقات نہیں ہیں۔ براہ کرم اپنے کلینک سے معلوم کریں۔"},
     "human_agent": {
-        "en": "I will connect you to a human agent. Please hold for a moment.",
-        "ur": "میں آپ کو ہمارے نمائندے سے ملاتا ہوں۔ براہ کرم ایک لمحہ انتظار کریں۔"},
+        "en": "Please contact a human agent through your support channel. I cannot transfer calls.",
+        "ur": "براہ کرم اپنے سپورٹ چینل کے نمائندے سے رابطہ کریں۔ میں کال منتقل نہیں کر سکتا۔"},
     "refund": {
-        "en": "I can help with your refund. Could you share your order number?",
-        "ur": "میں آپ کے ریفنڈ میں مدد کر سکتا ہوں۔ براہ کرم اپنا آرڈر نمبر بتائیں۔"},
+        "en": "For a refund, contact the store support team with your order number. I cannot issue refunds here.",
+        "ur": "ریفنڈ کے لیے اپنے آرڈر نمبر کے ساتھ متعلقہ اسٹور کی سپورٹ سے رابطہ کریں۔ میں یہاں ریفنڈ جاری نہیں کر سکتا۔"},
     "order_status": {
-        "en": "I can check your order. Could you share your order number?",
-        "ur": "میں آپ کا آرڈر چیک کر سکتا ہوں۔ براہ کرم اپنا آرڈر نمبر بتائیں۔"},
+        "en": "Check your order confirmation for its tracking link, or contact the store support team. I cannot access your orders.",
+        "ur": "اپنے آرڈر کی تصدیق میں ٹریکنگ لنک دیکھیں یا متعلقہ اسٹور کی سپورٹ سے رابطہ کریں۔ مجھے آپ کے آرڈرز تک رسائی نہیں ہے۔"},
 }
 
 _CLARIFY = {
@@ -81,8 +81,8 @@ class RuleBasedReplier:
 
 
 _HANDOFF = {
-    "en": "I am having trouble understanding. I will pass you to a team member.",
-    "ur": "مجھے بات سمجھنے میں دقت ہو رہی ہے۔ میں آپ کو ہماری ٹیم کے رکن سے ملاتا ہوں۔"}
+    "en": "I am having trouble understanding. Please contact a team member directly.",
+    "ur": "مجھے بات سمجھنے میں دقت ہو رہی ہے۔ براہ کرم ٹیم کے رکن سے براہ راست رابطہ کریں۔"}
 
 
 def handoff_text(language: str) -> str:

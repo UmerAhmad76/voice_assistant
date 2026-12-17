@@ -1,13 +1,37 @@
-# Multilingual Voice Assistant (Urdu / English) — Backend
+# Multilingual Voice Assistant (Urdu / English) — Sada
 
-Voice assistant backend for **code-switched speech** (Urdu and English mixed in one sentence): language-specific
-STT/TTS model routing with fallbacks, clarification questions when confidence is low, Urdu-aware WER/CER and MOS
-evaluation, and a healthcare / customer-support demo domain.
+A local Urdu/English voice assistant with real multilingual **Whisper speech recognition**, eSpeak NG spoken replies,
+a rule-based support assistant, authentication, persistent conversations, background jobs and evaluation tools.
+No API key is needed for local speech. Code-switch segmentation is a script-based estimate, not token-level language ID.
+The application provides appointment/customer-support guidance, not actual clinic booking, refund, or order-system integrations.
 
-**Status: backend complete; frontend scaffold available.** Database, API, auth, audio upload, ML adapters, turn pipeline,
-clarification flow, evaluation, MOS, background worker and cleanup jobs are built and tested (137 tests against real
-PostgreSQL). The React frontend supports account access, customer-support conversations, PCM WAV recording and
-transcripts. Read **"What is real and what is not"** below before relying on the demo models.
+## Quick start on Windows (native installation)
+
+Install Python 3.12, Node.js 20+, PostgreSQL 16 and eSpeak NG (English and Urdu voices).
+Start PostgreSQL and create the application role/database using the SQL below.
+If eSpeak NG is not on PATH, set `$env:ESPEAK_NG_PATH` to its full executable path in PowerShell.
+
+From the extracted project root:
+
+```powershell
+Set-ExecutionPolicy -Scope Process RemoteSigned
+.\setup-local.ps1
+```
+
+On the first invocation the script generates backend/.env with a random JWT secret. Edit DATABASE_URL
+to match your PostgreSQL role/password/database; then run the setup script again.
+It installs dependencies, migrates the database, downloads Whisper Small and verifies real speech before routing.
+The first download is approximately 462 MiB and requires internet.
+
+```powershell
+.\start-local.ps1
+```
+
+Open **http://localhost:5173**, register with a password of at least 12 characters, choose a support domain,
+record or upload PCM WAV, and click Listen to spoken reply. API docs: http://localhost:8000/docs.
+The /health/speech endpoint should report real. To stop, close the three service terminals.
+For lower-resource machines use `.\setup-local.ps1 -Model base`; accuracy may be lower.
+See [verification](docs/verification.md) and [manual Windows setup](docs/verify-setup.md).
 
 ## Stack
 Python 3.12 · FastAPI · SQLAlchemy 2.0 · Alembic · PostgreSQL · argon2 · PyJWT · Prometheus metrics.
@@ -22,28 +46,28 @@ CREATE DATABASE voice_assistant OWNER voice_app;
 ```bash
 cd backend
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
+pip install -r requirements-ml.txt -r requirements-dev.txt
 cp .env.example .env                                    # edit DATABASE_URL and JWT_SECRET
 alembic upgrade head                                    # 10 migrations
-python -m app.cli create-admin --email you@example.com --name "Your Name"
-python -m app.cli seed-demo-models                      # offline demo: registers the built-in "fake" STT/TTS/language-id models
+python -m app.cli create-admin --email you@example.com --name "Your Name"  # optional: administrative routes
+python -m app.cli prepare-speech --model-size small     # verify real speech and configure routes
 
 uvicorn app.main:app --reload                           # terminal 1: API       http://localhost:8000/docs
 python -m app.worker                                    # terminal 2: worker    (does STT/TTS/evaluation)
 ```
-The API only enqueues work; **nothing is transcribed unless the worker is running.**
+Install eSpeak NG separately for the native setup. Ensure both Urdu and English voices are available. The API only enqueues work; **nothing is transcribed unless the worker is running.**
 
 ## Frontend
 Start the API and worker as above, then run:
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 Open `http://localhost:5173`. Vite proxies `/api` and `/health` to `http://localhost:8000`. New accounts require a
-password of at least 12 characters. The browser records mono 16 kHz PCM WAV and submits voice turns to the API.
+password of at least 12 characters. The browser records mono 16 kHz PCM WAV and submits voice turns to the API. You can also upload an existing PCM WAV, resume an owned active conversation, and check a pending job without resubmitting audio.
 
-## Demo (no real STT/TTS needed)
+## API voice-turn example
 ```bash
 # after register/login you have $TOKEN. Create a conversation, upload a 16 kHz PCM WAV, poll the job:
 curl -X POST localhost:8000/api/v1/conversations -H "Authorization: Bearer $TOKEN" \
@@ -53,8 +77,9 @@ curl -X POST localhost:8000/api/v1/conversations/$CID/audio-turns -H "Authorizat
 curl localhost:8000/api/v1/jobs/$JOB -H "Authorization: Bearer $TOKEN"      # -> succeeded
 curl localhost:8000/api/v1/conversations/$CID/turns -H "Authorization: Bearer $TOKEN"
 ```
-With the fake providers every clip "says" a code-switched Urdu sentence (`مجھے ڈاکٹر سے appointment چاہیے`) and the
-assistant answers in Urdu with synthesized (tone) audio. This proves the **pipeline**, not recognition quality.
+The normal setup uses real speech recognition and synthesis. For isolated automated tests only, use
+`python -m app.cli seed-demo-models` on a separate disposable database; that switches to canned responses and tones.
+Do not run this command on your real-speech database.
 
 ## How a voice turn flows
 ```
@@ -70,7 +95,7 @@ POST audio-turns ──> validate WAV, store (content-addressed), enqueue job �
    worker died      -> lease expires (5 min) -> job re-queued · stale worker cannot overwrite (writes are lease-fenced)
 ```
 Clarifications are asked for: low STT confidence, low language-id confidence (when the user gave no hint), or an
-unclear intent. After 2 in a row the assistant hands over instead of looping.
+unclear intent. After 2 in a row the assistant recommends contacting a human instead of looping. No real call transfer is implemented.
 
 ## Environment variables (`backend/.env.example`)
 | Variable | Required | Purpose |
@@ -85,14 +110,33 @@ unclear intent. After 2 in a row the assistant hands over instead of looping.
 | `WORKER_METRICS_PORT` | no | expose the worker's own Prometheus `/metrics` |
 | `ACCESS_TOKEN_TTL_MINUTES`, `REFRESH_TOKEN_TTL_DAYS`, `SESSION_ABSOLUTE_DAYS` | no | token lifetimes |
 
+## Real speech configuration and verification
+
+Install eSpeak NG and verify that its Urdu and English voices are present using
+`espeak-ng --voices`. On Windows set ESPEAK_NG_PATH to the executable's full path if it is not on PATH.
+Install the ML dependencies, then run:
+
+```powershell
+cd backend
+python -m pip install -r requirements-ml.txt
+python -m app.cli prepare-speech --model-size small --device cpu --compute-type int8
+```
+
+The preflight checks actual model inference and synthesized audio for both languages, then seeds the real routes.
+Use `check-speech` instead of `prepare-speech` to verify providers without modifying the DB. A local downloaded
+CTranslate2 model directory can also be supplied via --model-size. The real seed removes fake routes and fake language ID.
+Whisper estimates one language per clip. eSpeak is actual but robotic speech; pronunciation and code-switch accuracy vary.
+Input must be PCM WAV. Silence is rejected; low-confidence recognition prompts clarification.
+Set PROVIDER_TIMEOUT_S and JOB_LEASE_SECONDS appropriately for slower CPUs.
+
 ## Tests
 ```bash
 pytest                                                   # unit + app tests, no database needed
-TEST_DATABASE_URL=postgresql+psycopg://voice_app:pw@localhost:5432/voice_assistant pytest   # full suite (needs `alembic upgrade head`)
+TEST_DATABASE_URL=postgresql+psycopg://voice_app:pw@localhost:5432/voice_test pytest   # disposable, migrated test DB only
 ```
-Database tests clean up after themselves. Beyond happy paths they cover: ownership (BOLA), idempotent retries,
+Database tests clean up test records and must use a dedicated disposable database, never a production or personal database. CI uses PostgreSQL 16 and runs browser smoke tests as well. Beyond happy paths they cover: ownership (BOLA), idempotent retries,
 concurrent claims, retry/backoff, fallback chains, lease recovery and fencing, batched purges, and WER numbers
-checked by hand. Core rules were also verified by breaking them on purpose (mutation testing) to confirm the tests fail.
+checked by hand. The deterministic browser test is `tests/browser_smoke.py`. The real speech acceptance test is `tests/real_speech_smoke.py` (install Playwright and Chromium; run the real profile API, worker and frontend).
 
 ## API (all under `/api/v1`, JSON; errors: `{"error": {"code","message","details","trace_id"}}`)
 | Area | Endpoints | Who |
@@ -106,7 +150,7 @@ checked by hand. Core rules were also verified by breaking them on purpose (muta
 | Model registry | `GET /models` `GET /model-routes` · `POST /models` `PUT /model-routes` | operator+ read · **admin** write |
 | **Evaluation** | `POST/GET /eval/datasets` · `POST /eval/datasets/{id}/samples` (multipart) · `GET .../samples` · `POST /eval/runs` → 202 · `GET /eval/datasets/{id}/runs` · `GET /eval/runs/{id}` (corpus WER) · `GET /eval/runs/{id}/results` | operator, admin |
 | **MOS** | `GET /mos/tasks` · `PUT /mos/tts-outputs/{id}/ratings/{dimension}` · `GET /mos/tts-outputs/{id}/audio` · `GET /mos/summary` | rater (rate) · operator/admin (summary) |
-| Ops | `GET /health/live` `/health/ready` `/metrics` | internal |
+| Ops | `GET /health/live` `/health/ready` `/health/speech` `/metrics` | internal |
 
 `POST` endpoints that create things require an `Idempotency-Key` header (retrying the same request is safe).
 
@@ -133,23 +177,21 @@ backend/
 ```
 Request flow: router -> service -> repository. No SQL in routers; no third-party calls inside a DB transaction.
 
-## What is real and what is not  (please read)
-* **Tested and working:** the full pipeline (auth, uploads, job queue, STT -> reply -> TTS, clarification, evaluation, MOS)
-  with the built-in **fake** providers, which exercise the same code paths: timeouts, fallbacks, retries, degradation.
-  137 backend tests pass against real PostgreSQL.
-* **Real STT:** `app/ml/providers/faster_whisper.py` (local faster-whisper) has been run and tested manually on a
-  real machine. Install `requirements-ml.txt`, register it (`provider: "faster_whisper"`, config `{"model_size":"small"}`).
-  It is not covered by the automated tests (it needs a model download and CPU/GPU).
-* **No real TTS or language-id adapter exists.** Assistant audio is a synthesized tone. Add one class + one line in
-  `app/ml/registry.py`; nothing else changes.
-* **Code-switch detection is a script heuristic** (Arabic script = Urdu, Latin = English). **Roman Urdu** (Urdu written in
-  Latin letters) is therefore seen as English until a real language-id model is plugged in. Segment timings are estimated
-  proportionally to text length unless a provider supplies alignments.
-* **Replies are rule-based keyword intents** for the demo. There is no LLM. The healthcare demo never gives medical
-  advice (emergency wording gets a fixed "call emergency services" reply). Plug an LLM in behind `ReplyGenerator`.
-* **Storage is local disk** behind an interface; production needs an object-storage implementation (S3/GCS).
-* **Audio must be PCM WAV** (the frontend records/converts to WAV). Put a proxy limit in front too (e.g. nginx `client_max_body_size`).
-* **Rate limiting is in-memory per process**; use Redis when running several instances. `X-Forwarded-For` is not trusted.
-* **MOS privacy:** raters hear assistant speech from real conversations (audio + text only, never user ids). For real
-  healthcare data, anonymise/obtain consent or rate synthetic prompts.
-* **TTS failure degrades to a text-only reply** rather than retrying (re-running STT on retry would cost far more).
+## What is real and what is not
+
+- **Verified development pipeline:** PostgreSQL migrations, owner/role checks, registration and login, refresh rotation,
+  upload/storage, job queue, fallback/retry behavior, STT → reply → TTS, clarification, evaluation and MOS with fake
+  providers. See [verification](docs/verification.md) for exact test counts and scope.
+- **Offline speech:** built-in fake STT returns a preset appointment utterance; fake TTS returns a tone. The customer
+  support domain is useful with genuine STT or test-injected transcripts; the canned appointment text may not match it.
+- **Optional actual speech:** faster-whisper transcription and clip-level language ID, eSpeak NG TTS, with model registry
+  routing. Model weights and eSpeak NG voices must be installed locally; quality and latency need measurement on your machine.
+- **Code switching:** script-based heuristic, not a trained token-level classifier. Roman Urdu can be misclassified.
+  Segment timestamps are estimated where the provider lacks alignment. WER/CER metrics do not prove model quality
+  without a representative speech dataset.
+- **Replies:** rule-based support intents, not an LLM. No booking, cancellation, order tracking, refund or transfer service is
+  connected; the assistant cannot provide medical advice. Do not enter real health information.
+- **Production gaps:** local disk and process-local rate limiting need object storage and distributed controls at scale;
+  data retention, consent, encryption, monitoring, load tests and secured TLS deployment remain the operator's responsibility.
+- **MOS privacy:** raters may hear assistant audio generated from conversations. Use synthetic data or informed consent.
+- TTS failure produces text-only replies; the frontend only offers playback when audio exists.

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { ApiError, apiAudio, apiRequest } from "./api/client";
+import { ApiError, apiAudio, apiRequest, refreshSession, setSessionToken } from "./api/client";
 import { startWavRecording, WavRecorder } from "./utils/wavRecorder";
 
 type User = {
@@ -30,6 +30,7 @@ type Turn = {
   text: string;
   language_code: string;
   is_code_switched: boolean;
+  has_audio: boolean;
   created_at: string;
 };
 
@@ -78,6 +79,7 @@ function explainError(error: unknown): string {
 }
 
 function App() {
+  const [speechMode, setSpeechMode] = useState<"real" | "test" | "unconfigured" | "unknown">("unknown");
   const [user, setUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState("");
   const [conversation, setConversation] = useState<Conversation | null>(null);
@@ -88,6 +90,10 @@ function App() {
   const [displayName, setDisplayName] = useState("");
   const [languageHint, setLanguageHint] = useState<LanguageHint>("auto");
   const [busy, setBusy] = useState(false);
+  const [restoringSession, setRestoringSession] = useState(true);
+  const [domain, setDomain] = useState<"healthcare" | "customer_support">("healthcare");
+  const [pendingJob, setPendingJob] = useState<Job | null>(null);
+  const startingRecorder = useRef(false);
   const [recording, setRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [playingTurnId, setPlayingTurnId] = useState("");
@@ -99,13 +105,23 @@ function App() {
 
   useEffect(() => {
     let active = true;
-    apiRequest<AuthResponse>("/api/v1/auth/refresh", { method: "POST" })
+    const refreshMode = () => apiRequest<{mode: "real" | "test" | "unconfigured"}>("/health/speech")
+      .then(result => { if (active) setSpeechMode(result.mode); })
+      .catch(() => { if (active) setSpeechMode("unknown"); });
+    void refreshMode();
+    const timer = window.setInterval(refreshMode, 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    refreshSession<AuthResponse>()
       .then(async (result) => {
         if (!active) return;
         setAccessToken(result.access_token);
         setUser(result.user);
         const page = await apiRequest<ConversationPage>(
-          "/api/v1/conversations?status=active&limit=1",
+          "/api/v1/conversations?status=active&limit=1&mine=true",
           { accessToken: result.access_token },
         );
         if (active && page.items.length > 0) setConversation(page.items[0]);
@@ -115,7 +131,7 @@ function App() {
           return;
         }
         if (active) setError(explainError(refreshError));
-      });
+      }).finally(() => { if (active) setRestoringSession(false); });
 
     return () => {
       active = false;
@@ -146,12 +162,9 @@ function App() {
   useEffect(() => {
     if (!accessToken || !conversation) return;
     let active = true;
-    apiRequest<TurnPage>(
-      `/api/v1/conversations/${conversation.id}/turns?limit=100`,
-      { accessToken },
-    )
-      .then((page) => {
-        if (active) setTurns(page.items);
+    fetchAllTurns(accessToken, conversation.id)
+      .then((items) => {
+        if (active) setTurns(items);
       })
       .catch((requestError: unknown) => {
         if (active) setError(explainError(requestError));
@@ -162,6 +175,8 @@ function App() {
   }, [accessToken, conversation]);
 
   async function beginConversation(token: string): Promise<void> {
+    if (busy) return;
+    setBusy(true);
     setError("");
     setMessage("");
     try {
@@ -171,14 +186,14 @@ function App() {
           method: "POST",
           accessToken: token,
           idempotencyKey: createIdempotencyKey(),
-          body: JSON.stringify({ domain: "customer_support" }),
+          body: JSON.stringify({ domain }),
         },
       );
       setTurns([]);
       setConversation(created);
     } catch (requestError) {
       setError(explainError(requestError));
-    }
+    } finally { setBusy(false); }
   }
 
   async function submitAuth(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -203,9 +218,12 @@ function App() {
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
+      setSessionToken(result.access_token);
       setAccessToken(result.access_token);
       setUser(result.user);
-      await beginConversation(result.access_token);
+      setPassword("");
+      const page = await apiRequest<ConversationPage>("/api/v1/conversations?status=active&limit=1&mine=true", {accessToken: result.access_token});
+      if (page.items.length) setConversation(page.items[0]);
     } catch (requestError) {
       setError(explainError(requestError));
     } finally {
@@ -213,16 +231,63 @@ function App() {
     }
   }
 
+  async function fetchAllTurns(token: string, conversationId: string): Promise<Turn[]> {
+    const items: Turn[] = [];
+    let after = 0;
+    for (let i = 0; i < 5; i++) {
+      const page: TurnPage = await apiRequest<TurnPage>(
+        `/api/v1/conversations/${conversationId}/turns?limit=200&after_seq=${after}`, {accessToken: token});
+      items.push(...page.items);
+      if (page.next_after_seq === null) break;
+      after = page.next_after_seq;
+    }
+    return items;
+  }
+
   async function refreshTurns(token: string, conversationId: string) {
-    const page = await apiRequest<TurnPage>(
-      `/api/v1/conversations/${conversationId}/turns?limit=100`,
-      { accessToken: token },
-    );
-    setTurns(page.items);
+    setTurns(await fetchAllTurns(token, conversationId));
+  }
+
+  async function pollJob(job: Job): Promise<void> {
+    if (!conversation) return;
+    let currentJob = job;
+    setPendingJob(job);
+    setMessage("Waiting for the worker…");
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      if (currentJob.status === "succeeded" || currentJob.status === "failed") break;
+      await new Promise(resolve => window.setTimeout(resolve, 1000));
+      currentJob = await apiRequest<Job>(`/api/v1/jobs/${job.id}`, {accessToken});
+    }
+    if (currentJob.status === "failed") {
+      setPendingJob(null);
+      const code = currentJob.error_code;
+      if (code === "PROVIDER_REJECTED" || code === "EMPTY_TRANSCRIPT") {
+        throw new Error("No usable speech was detected. Please speak clearly and try again.");
+      }
+      throw new Error(`Voice turn failed (${code || "unknown"}). Please try again.`);
+    }
+    if (currentJob.status !== "succeeded") {
+      setPendingJob(currentJob);
+      setMessage("Still processing. Check the existing job rather than resending your audio.");
+      return;
+    }
+    setPendingJob(null);
+    await refreshTurns(accessToken, conversation.id);
+    setMessage("Your reply is ready.");
+  }
+
+  async function resumeJob() {
+    if (!pendingJob) return;
+    setBusy(true);
+    setError("");
+    try { await pollJob(pendingJob); }
+    catch (e) { setError(explainError(e)); }
+    finally { setBusy(false); }
   }
 
   async function sendRecording(audio: Blob): Promise<void> {
-    if (!accessToken || !conversation) return;
+    if (!accessToken || !conversation || pendingJob) return;
+    if (audio.size > 12000000) { setError("WAV files must be no larger than 12 MB."); return; }
     setBusy(true);
     setError("");
     setMessage("Sending your voice…");
@@ -244,31 +309,7 @@ function App() {
         },
       );
 
-      let currentJob = job;
-      setMessage("Listening for your reply…");
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        if (currentJob.status === "succeeded" || currentJob.status === "failed") {
-          break;
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 1000));
-        currentJob = await apiRequest<Job>(`/api/v1/jobs/${job.id}`, {
-          accessToken,
-        });
-      }
-
-      if (currentJob.status === "failed") {
-        throw new Error(
-          currentJob.error_code
-            ? `The voice turn failed (${currentJob.error_code}). Please try again.`
-            : "The voice turn failed. Please try again.",
-        );
-      }
-      if (currentJob.status !== "succeeded") {
-        throw new Error("The reply is taking longer than expected. Try again shortly.");
-      }
-
-      await refreshTurns(accessToken, conversation.id);
-      setMessage("Your reply is ready.");
+      await pollJob(job);
     } catch (requestError) {
       setMessage("");
       setError(explainError(requestError));
@@ -293,6 +334,9 @@ function App() {
       return;
     }
 
+    if (startingRecorder.current || busy || pendingJob) return;
+    startingRecorder.current = true;
+    setBusy(true);
     setError("");
     setMessage("");
     try {
@@ -301,7 +345,7 @@ function App() {
       setRecording(true);
     } catch (recordingError) {
       setError(explainError(recordingError));
-    }
+    } finally { startingRecorder.current = false; setBusy(false); }
   }
 
   async function endConversation(): Promise<void> {
@@ -364,6 +408,15 @@ function App() {
       setError(explainError(requestError));
       return;
     }
+    await recorderRef.current?.cancel();
+    recorderRef.current = null;
+    setRecording(false);
+    setRecordingSeconds(0);
+    audioRef.current?.pause();
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    setPlayingTurnId("");
+    setPendingJob(null);
+    setSessionToken("");
     setAccessToken("");
     setUser(null);
     setConversation(null);
@@ -398,7 +451,7 @@ function App() {
         {user ? (
           <div className="account">
             <span className="account-name">{user.display_name}</span>
-            <button className="text-button" onClick={signOut} type="button">
+            <button className="text-button" disabled={busy || recording} onClick={signOut} type="button">
               Sign out
             </button>
           </div>
@@ -468,7 +521,7 @@ function App() {
               {conversation && (
                 <button
                   className="quiet-button"
-                  disabled={busy || recording}
+                  disabled={busy || recording || !!pendingJob}
                   onClick={endConversation}
                   type="button"
                 >
@@ -511,7 +564,7 @@ function App() {
                         >
                           {turn.text}
                         </p>
-                        {turn.speaker === "assistant" && (
+                        {turn.speaker === "assistant" && turn.has_audio && (
                           <button
                             className="listen-button"
                             disabled={busy || recording || playingTurnId !== ""}
@@ -552,7 +605,7 @@ function App() {
                   </div>
                   <button
                     className={`record-button${recording ? " record-button-live" : ""}`}
-                    disabled={busy}
+                    disabled={busy || !!pendingJob}
                     onClick={toggleRecording}
                     type="button"
                   >
@@ -565,19 +618,36 @@ function App() {
                         : "Tap to speak"}
                     </span>
                   </button>
+                  <label className="field">
+                    <span>Or upload a PCM WAV recording</span>
+                    <input type="file" accept=".wav,audio/wav" disabled={busy || recording || !!pendingJob}
+                      onChange={event => {
+                        const file = event.target.files?.[0]; event.target.value = "";
+                        if (file) void sendRecording(file);
+                      }} />
+                  </label>
+                  {pendingJob && !busy && <button className="quiet-button" type="button" onClick={resumeJob}>
+                    Check pending reply
+                  </button>}
                   <p className="recording-hint">
                     {recording
                       ? `Your microphone is on. Tap to finish · ${MAX_RECORDING_SECONDS}-second limit.`
-                      : `Your voice is sent as a private audio turn · up to ${MAX_RECORDING_SECONDS} seconds.`}
+                      : `Your recording is stored by the service · up to ${MAX_RECORDING_SECONDS} seconds.`}
                   </p>
                 </div>
               </>
             ) : (
               <div className="new-conversation">
                 <p>
-                  Your last conversation has ended. Open a fresh room whenever
-                  you’re ready.
+                  Choose a support domain to open your voice room.
                 </p>
+                <label className="field">
+                  <span>Conversation domain</span>
+                  <select value={domain} onChange={event => setDomain(event.target.value as typeof domain)}>
+                    <option value="healthcare">Appointment support</option>
+                    <option value="customer_support">Customer support</option>
+                  </select>
+                </label>
                 <button
                   className="primary-button"
                   disabled={busy}
@@ -593,8 +663,11 @@ function App() {
               <p className="feedback" role="status">{message}</p>
             )}
             <p className="privacy-note">
-              Sada uses local demo speech models. Voice recordings are processed
-              by the connected service.
+              {speechMode === "test"
+                ? "Test providers are active: preset transcripts and tone audio, not actual speech."
+                : speechMode === "real"
+                  ? "Real speech providers configured. Audio is processed by the service; do not submit sensitive information."
+                  : "Speech provider status unavailable or unconfigured. Check the backend setup."}
             </p>
           </section>
         ) : (
@@ -651,7 +724,7 @@ function App() {
                 )}
               </label>
               {error && <p className="feedback feedback-error" role="alert">{error}</p>}
-              <button className="primary-button" disabled={busy} type="submit">
+              <button className="primary-button" disabled={busy || restoringSession} type="submit">
                 {busy
                   ? "Opening your room…"
                   : authMode === "login"
@@ -673,14 +746,14 @@ function App() {
               </button>
             </p>
             <p className="auth-safety">
-              This demo is for general support conversations, not medical advice.
+              For general support conversations, not medical advice or emergency assistance.
             </p>
           </section>
         )}
       </section>
       <footer className="page-footer">
         <span>Sada / voice assistant</span>
-        <span>For customer support conversations</span>
+        <span>Appointment and customer support</span>
       </footer>
     </main>
   );

@@ -51,7 +51,7 @@ def create_app() -> FastAPI:
     if settings.cors_origins:  # empty allowlist => no cross-origin access at all (closed by default)
         app.add_middleware(
             CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
-            allow_methods=["GET", "POST", "PATCH", "DELETE"],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
             allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
             expose_headers=["X-Trace-Id"],
         )

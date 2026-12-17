@@ -33,7 +33,7 @@ def inspect_wav(data: bytes, *, max_seconds: int, min_rate: int, max_rate: int) 
             if frames == 0:
                 raise _bad("Audio is empty")
             duration_ms = int(frames * 1000 / rate)
-            if duration_ms > max_seconds * 1000:
+            if frames > max_seconds * rate:
                 raise _bad(f"Audio is longer than {max_seconds} seconds", "AUDIO_TOO_LONG")
             if len(w.readframes(frames)) != frames * channels * width:   # header promises more than the file holds
                 raise _bad("Audio file is truncated or corrupt")

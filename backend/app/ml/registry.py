@@ -8,6 +8,11 @@ from app.ml.providers.fake import FakeLanguageId, FakeStt, FakeTts
 from app.ml.types import LanguageIdProvider, ModelSpec, SttProvider, TtsProvider
 
 
+def _espeak(config: dict):
+    from app.ml.providers.espeak import EspeakTts
+    return EspeakTts(config)
+
+
 def _faster_whisper(config: dict):
     from app.ml.providers.faster_whisper import FasterWhisperStt   # lazy: optional dependency
     return FasterWhisperStt(config)
@@ -15,8 +20,8 @@ def _faster_whisper(config: dict):
 
 _FACTORIES: dict[str, dict[str, Callable[[dict], object]]] = {
     "stt": {"fake": FakeStt, "faster_whisper": _faster_whisper},
-    "tts": {"fake": FakeTts},
-    "language_id": {"fake": FakeLanguageId},
+    "tts": {"fake": FakeTts, "espeak_ng": _espeak},
+    "language_id": {"fake": FakeLanguageId, "faster_whisper": _faster_whisper},
 }
 
 

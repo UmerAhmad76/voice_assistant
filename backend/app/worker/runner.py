@@ -114,13 +114,13 @@ class Worker:
         last_recover = last_maintenance = 0.0
         while not self._stop.is_set():
             now = time.monotonic()
-            if now - last_recover >= 30:
-                self.recover_stale()
-                last_recover = now
-            if now - last_maintenance >= self.s.maintenance_interval_s:
-                run_maintenance(self.session_factory, self.storage, self.s)
-                last_maintenance = now
             try:
+                if now - last_recover >= 30:
+                    self.recover_stale()
+                    last_recover = now
+                if now - last_maintenance >= self.s.maintenance_interval_s:
+                    run_maintenance(self.session_factory, self.storage, self.s)
+                    last_maintenance = now
                 worked = self.run_once()
             except Exception:   # e.g. database briefly unavailable: back off, do not die
                 logger.error("worker.loop_error", exc_info=True)

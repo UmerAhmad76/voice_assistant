@@ -1,0 +1,47 @@
+name: Voice assistant CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql+psycopg://voice_app:ci_password@127.0.0.1:5432/voice_test
+      TEST_DATABASE_URL: postgresql+psycopg://voice_app:ci_password@127.0.0.1:5432/voice_test
+      JWT_SECRET: ci-only-random-placeholder-not-for-prod-123456
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Start native PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+          sudo systemctl start postgresql
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE voice_app LOGIN PASSWORD 'ci_password';"
+          sudo -u postgres createdb -O voice_app voice_test
+          pg_isready -h 127.0.0.1 -p 5432
+      - name: Install backend
+        run: pip install -r backend/requirements-dev.txt -r backend/requirements-ml.txt playwright
+      - name: Migrate and test against PostgreSQL
+        working-directory: backend
+        run: |
+          python -m alembic upgrade head
+          python -m alembic check
+          python -m pytest -q
+      - name: Build frontend
+        working-directory: frontend
+        run: npm ci && npm run build
+      - name: Browser integration
+        run: |
+          python -m playwright install --with-deps chromium
+          (cd backend && python -m app.cli seed-demo-models)
+          (cd backend && exec python -m uvicorn app.main:app --port 8000) &
+          (cd backend && exec python -m app.worker) &
+          (cd frontend && exec npm run dev -- --host 127.0.0.1) &
+          for i in {1..30}; do curl -fsS localhost:8000/health/ready && curl -fsS localhost:5173 >/dev/null && break; sleep 1; done
+          python tests/browser_smoke.py

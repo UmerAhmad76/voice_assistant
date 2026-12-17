@@ -1,5 +1,6 @@
 """Caps request body size even when the client omits/lies about Content-Length (chunked uploads). The check
 raises INSIDE the app stack, so the normal error handler answers with a clean 413 JSON envelope."""
+from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.errors import PayloadTooLargeError
@@ -26,7 +27,9 @@ class BodySizeLimitMiddleware:
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > self.max_bytes:
-                    raise too_big
+                    # FastAPI treats generic exceptions while parsing a body as 400.
+                    # HTTPException keeps the 413 contract for chunked requests.
+                    raise HTTPException(status_code=413, detail=too_big.message)
             return message
 
         await self.app(scope, counting_receive, send)

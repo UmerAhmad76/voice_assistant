@@ -1,6 +1,7 @@
 """Every provider call goes through here: hard timeout, error classification, metrics, structured log."""
 import logging
 import time
+from threading import BoundedSemaphore
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -14,6 +15,7 @@ T = TypeVar("T")
 # NOTE: a Python thread cannot be killed. On timeout we stop WAITING; the straggler finishes in the background.
 # The pool is bounded so runaway calls cannot exhaust the process.
 _pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ml-call")
+_slots = BoundedSemaphore(8)
 
 
 def call_provider(kind: str, provider: str, fn: Callable[..., T], *args, timeout: float, **kwargs) -> tuple[T, int]:
@@ -21,7 +23,14 @@ def call_provider(kind: str, provider: str, fn: Callable[..., T], *args, timeout
     started = time.perf_counter()
     outcome = "ok"
     try:
-        future = _pool.submit(fn, *args, **kwargs)
+        if not _slots.acquire(blocking=False):
+            raise ProviderUnavailable("Provider capacity is temporarily exhausted")
+        try:
+            future = _pool.submit(fn, *args, **kwargs)
+        except BaseException:
+            _slots.release()
+            raise
+        future.add_done_callback(lambda _: _slots.release())
         try:
             return future.result(timeout=timeout), int((time.perf_counter() - started) * 1000)
         except FutureTimeout as exc:

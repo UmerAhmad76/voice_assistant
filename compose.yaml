@@ -1,0 +1,64 @@
+# Local development stack. Do not expose this stack publicly.
+x-backend: &backend
+  build: ./backend
+  environment:
+    APP_ENV: local
+    DATABASE_URL: postgresql+psycopg://voice_app:${POSTGRES_PASSWORD:?Create root .env first}@db:5432/voice_assistant
+    JWT_SECRET: ${JWT_SECRET:?Create root .env first}
+    AUDIO_STORAGE_DIR: /data/audio
+  volumes:
+    - audio:/data/audio
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: voice_assistant
+      POSTGRES_USER: voice_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Create root .env first}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voice_app -d voice_assistant"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  migrate:
+    <<: *backend
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  database:
+  audio:

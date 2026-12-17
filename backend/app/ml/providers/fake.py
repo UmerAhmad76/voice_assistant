@@ -4,6 +4,7 @@ Tests steer them via the class-level `canned` / `fail_next` hooks (reset between
 import hashlib
 import io
 import math
+import os
 import struct
 import wave
 
@@ -32,7 +33,8 @@ class FakeStt:
         cls.canned, cls.fail_next, cls.calls = {}, [], []
 
     def transcribe(self, audio_wav: bytes, *, language_hint: str | None) -> SttOutput:
-        FakeStt.calls.append(language_hint)
+        if os.environ.get("APP_ENV") == "test":
+            FakeStt.calls.append(language_hint)
         if FakeStt.fail_next:
             raise FakeStt.fail_next.pop(0)
         canned = FakeStt.canned.get(sha256_hex(audio_wav))
@@ -73,7 +75,8 @@ class FakeTts:
         cls.fail_next, cls.calls = [], []
 
     def synthesize(self, text: str, *, language: str) -> TtsOutput:
-        FakeTts.calls.append((text, language))
+        if os.environ.get("APP_ENV") == "test":
+            FakeTts.calls.append((text, language))
         if FakeTts.fail_next:
             raise FakeTts.fail_next.pop(0)
         rate = 16000

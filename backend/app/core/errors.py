@@ -60,7 +60,7 @@ class RateLimitedError(AppError):
     status_code, code = 429, "TOO_MANY_REQUESTS"
 
 
-_HTTP_CODES = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED", 401: "UNAUTHORIZED", 403: "FORBIDDEN"}
+_HTTP_CODES = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED", 401: "UNAUTHORIZED", 403: "FORBIDDEN", 413: "PAYLOAD_TOO_LARGE"}
 
 
 def register_exception_handlers(app: FastAPI) -> None:

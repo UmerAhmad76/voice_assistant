@@ -41,3 +41,18 @@ def ready(db: DbSession) -> JSONResponse:
 def metrics() -> Response:
     """Prometheus scrape endpoint. In production, expose it on the internal network only."""
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+@router.get("/health/speech")
+def speech_configuration(db: DbSession) -> dict:
+    """Reports selected provider mode, not an inference or worker health test."""
+    from app.repositories.model_registry import active_routes, active_language_id
+
+    routes = active_routes(db)
+    required = [routes.get((kind, lang), []) for kind in ("stt", "tts") for lang in ("en", "ur")]
+    if not all(required):
+        return {"mode": "unconfigured"}
+    lid = active_language_id(db)
+    if any(spec.provider == "fake" for group in required for spec in group) or (lid and lid.provider == "fake"):
+        return {"mode": "test"}
+    return {"mode": "real"}

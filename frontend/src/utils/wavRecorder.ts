@@ -18,14 +18,21 @@ export async function startWavRecording(): Promise<WavRecorder> {
       },
     });
 
+    await context.resume();
     const source = context.createMediaStreamSource(stream);
     const processor = context.createScriptProcessor(4096, 1, 1);
     const silentGain = context.createGain();
     const chunks: Float32Array[] = [];
+    let captured = 0;
+    const maxSamples = context.sampleRate * 55;
 
     silentGain.gain.value = 0;
     processor.onaudioprocess = (event) => {
-      chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+      const remaining = maxSamples - captured;
+      if (remaining <= 0) return;
+      const chunk = new Float32Array(event.inputBuffer.getChannelData(0).subarray(0, remaining));
+      chunks.push(chunk);
+      captured += chunk.length;
     };
     source.connect(processor);
     processor.connect(silentGain);

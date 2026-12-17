@@ -75,6 +75,10 @@ class Turn(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     language_code: Mapped[str] = mapped_column(ForeignKey("languages.code", ondelete="RESTRICT"), nullable=False, index=True)
     is_code_switched: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
 
+    @property
+    def has_audio(self) -> bool:
+        return self.audio_asset_id is not None
+
     __table_args__ = (
         # Also serves as the index for conversation_id lookups (leftmost column).
         UniqueConstraint("conversation_id", "seq"),

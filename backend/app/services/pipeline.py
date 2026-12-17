@@ -6,6 +6,7 @@
              and marks the job done TOGETHER (all or nothing). A crash anywhere before commit leaves no trace, so
              a retry cannot create duplicates."""
 import logging
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -37,7 +38,8 @@ MAX_TEXT = 4000   # same cap the HTTP API applies to text turns
 
 def r3(x: float) -> float:
     """Clamp to [0,1] and round to the 3 decimals the DB stores, so decisions match what is persisted."""
-    return round(max(0.0, min(1.0, float(x))), 3)
+    value = float(x)
+    return round(max(0.0, min(1.0, value)), 3) if math.isfinite(value) else 0.0
 
 
 @dataclass
@@ -179,6 +181,8 @@ class AudioTurnPipeline:
             clarify = _Clarify(ClarificationReason.LOW_LANGUAGE_CONFIDENCE.value, lang_conf, r3(s.language_confidence_threshold))
         if clarify is not None:
             text = clarification_text(clarify.reason, user_lang)
+        elif exhausted and (stt_conf < r3(s.stt_confidence_threshold) or (ctx.language_hint is None and lang_conf < r3(s.language_confidence_threshold))):
+            text = handoff_text(user_lang)
         else:
             reply = self.replier.reply(domain=ctx.domain, language=user_lang, user_text=transcript, history=ctx.history)
             reply_lang, intent_conf = reply.language, r3(reply.intent_confidence)
@@ -217,7 +221,7 @@ class AudioTurnPipeline:
 
         def valid(seg: SttSegment) -> bool:
             return (seg.language in ctx.supported and seg.script in ("arabic", "latin") and seg.text.strip() != ""
-                    and 0 <= seg.start_ms < seg.end_ms and 0 <= seg.confidence <= 1)
+                    and 0 <= seg.start_ms < seg.end_ms <= max(ctx.audio_ms, 1) and 0 <= seg.confidence <= 1)
 
         segs = out.segments
         ordered = all(a.end_ms <= b.start_ms for a, b in zip(segs, segs[1:]))
